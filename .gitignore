@@ -1,0 +1,14 @@
+# Large files
+Antigravity.exe
+
+# Virtual Envs
+venv/
+.venv/
+
+# Environment Variables & Secrets
+.env
+cookies.txt
+
+# Python Caches
+__pycache__/
+*.pyc

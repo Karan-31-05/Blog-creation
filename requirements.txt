@@ -1,0 +1,18 @@
+# ── Core (existing) ──
+streamlit
+faster-whisper
+transformers
+torch
+yt-dlp
+moviepy
+rouge-score
+jiwer
+
+# ── New dependencies ──
+google-generativeai
+googletrans==4.0.0-rc1
+plotly
+gTTS
+python-dotenv
+Pillow
+pandas
