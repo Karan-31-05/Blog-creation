@@ -13,6 +13,10 @@ load_dotenv()
 _gemini_model = None
 _gemini_available = None
 
+# Lazy-load the Groq client
+_groq_client = None
+_groq_available = None
+
 
 def _get_gemini():
     """Lazy-initialize the Gemini client."""
@@ -39,34 +43,85 @@ def _get_gemini():
         return None
 
 
+def _get_groq():
+    """Lazy-initialize the Groq client."""
+    global _groq_client, _groq_available
+    if _groq_available is not None:
+        return _groq_client if _groq_available else None
+
+    api_key = os.getenv("GROQ_API_KEY", "")
+    if not api_key:
+        _groq_available = False
+        return None
+
+    try:
+        from groq import Groq
+        _groq_client = Groq(api_key=api_key)
+        _groq_available = True
+        print("[LLM] Groq API connected successfully.")
+        return _groq_client
+    except Exception as e:
+        print(f"[LLM] Groq init failed: {e}")
+        _groq_available = False
+        return None
+
+
 def is_llm_available() -> bool:
-    """Check if the LLM backend is available."""
+    """Check if any LLM backend is available."""
     _get_gemini()
-    return _gemini_available
+    if _gemini_available:
+        return True
+    _get_groq()
+    return _groq_available or False
+
+
+def _generate_with_groq(prompt: str, system_prompt: str = "", max_tokens: int = 4096) -> str:
+    """Generate text using Groq (Llama 3) as fallback."""
+    client = _get_groq()
+    if client is None:
+        return ""
+
+    try:
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        response = client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=messages,
+            temperature=0.7,
+            max_tokens=max_tokens,
+        )
+        return response.choices[0].message.content.strip()
+    except Exception as e:
+        print(f"[LLM] Groq generation error: {e}")
+        return ""
 
 
 def generate_text(prompt: str, system_prompt: str = "", max_tokens: int = 4096) -> str:
     """
-    Generate text using Gemini API.
-    Returns empty string if unavailable.
+    Generate text using Gemini API, with Groq as fallback.
+    Returns empty string if both are unavailable.
     """
+    # Try Gemini first
     model = _get_gemini()
-    if model is None:
-        return ""
+    if model is not None:
+        try:
+            full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+            response = model.generate_content(
+                full_prompt,
+                generation_config={
+                    "max_output_tokens": max_tokens,
+                    "temperature": 0.7,
+                }
+            )
+            return response.text.strip()
+        except Exception as e:
+            print(f"[LLM] Gemini error: {e}, trying Groq fallback...")
 
-    try:
-        full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
-        response = model.generate_content(
-            full_prompt,
-            generation_config={
-                "max_output_tokens": max_tokens,
-                "temperature": 0.7,
-            }
-        )
-        return response.text.strip()
-    except Exception as e:
-        print(f"[LLM] Generation error: {e}")
-        return ""
+    # Fallback to Groq
+    return _generate_with_groq(prompt, system_prompt, max_tokens)
 
 
 def generate_json(prompt: str, system_prompt: str = "") -> dict | list | None:

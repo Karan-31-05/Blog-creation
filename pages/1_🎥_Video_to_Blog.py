@@ -216,11 +216,23 @@ if audio_path and os.path.exists(audio_path):
         start_time = time.time()
         try:
             from src.transcriber import transcribe_audio
-            result = transcribe_audio(audio_path)
+            # Map output language to Whisper language hint for better accuracy
+            whisper_lang = language if language != "en" else None
+            result = transcribe_audio(audio_path, language=whisper_lang)
             transcript = result["text"]
             detected_lang = result["language"]
             t_time = time.time() - start_time
             st.success(f"✅ Transcription complete in {t_time:.1f}s — Detected language: **{detected_lang}**")
+
+            # Show quality warning if transcript validation failed
+            if result.get("quality_warning"):
+                st.warning(
+                    f"⚠️ Transcript quality issue: {result['quality_warning']}\n\n"
+                    "**Tip:** For Tamil/Hindi videos, the transcription may need a larger "
+                    "Whisper model. The system auto-retried with a bigger model, but "
+                    "results may still be imperfect for heavily accented or noisy audio."
+                )
+
             with st.expander("📜 View Raw Transcript"):
                 st.write(transcript)
                 st.caption(f"Duration: {result.get('duration_seconds', 0):.0f}s | Words: {len(transcript.split())}")
