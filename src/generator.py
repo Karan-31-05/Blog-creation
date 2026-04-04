@@ -149,7 +149,7 @@ End with:
         print("  ↳ Generating with Gemini AI...")
         
         # Retry logic for rate limits (free tier quota ~60s delay)
-        for attempt in range(3):
+        for attempt in range(1):
             try:
                 response = model.generate_content(
                     prompt,
