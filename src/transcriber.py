@@ -87,18 +87,25 @@ def _split_audio(audio_path: str, chunk_minutes: int = 5) -> list[str]:
 def _select_model_for_language(requested_model: str, language: str = None) -> str:
     """
     Auto-upgrade model size for non-English languages.
-    The 'tiny' model has very poor accuracy for non-Latin scripts (Tamil, Hindi, etc.).
+    With an explicit language hint, 'base' is sufficient for Tamil and much
+    faster than 'small'/'medium' on CPU.  The earlier Telugu-confusion issue
+    was caused by *not* passing a language hint; now that we always pass
+    language="ta", even the base model transcribes Tamil correctly.
     """
-    non_english_min_model = "small"
     model_ranking = ["tiny", "base", "small", "medium", "large-v2"]
 
+    # Tamil / other non-English → at least 'base' (fast, accurate with lang hint)
     if language and language != "en":
-        req_idx = model_ranking.index(requested_model) if requested_model in model_ranking else 0
-        min_idx = model_ranking.index(non_english_min_model)
-        if req_idx < min_idx:
-            print(f"[Transcriber] Auto-upgrading model from '{requested_model}' to "
-                  f"'{non_english_min_model}' for better {language} support")
-            return non_english_min_model
+        min_model = "base"
+    else:
+        return requested_model
+
+    req_idx = model_ranking.index(requested_model) if requested_model in model_ranking else 0
+    min_idx = model_ranking.index(min_model)
+    if req_idx < min_idx:
+        print(f"[Transcriber] Auto-upgrading model from '{requested_model}' to "
+              f"'{min_model}' for better {language} transcription quality")
+        return min_model
     return requested_model
 
 
@@ -156,8 +163,10 @@ def _run_transcription(audio_path: str, chunk_paths: list[str],
 
     all_text = ""
     all_segments = []
-    detected_lang = "en"
-    lang_prob = 0.0
+    # If language was explicitly forced, trust that — don't rely on
+    # info.language which can mis-report (e.g. "en") with smaller models.
+    detected_lang = language if language else "en"
+    lang_prob = 1.0 if language else 0.0
     time_offset = 0.0
 
     for i, chunk_path in enumerate(chunk_paths):
@@ -172,8 +181,8 @@ def _run_transcription(audio_path: str, chunk_paths: list[str],
 
         segments_gen, info = model.transcribe(chunk_path, **transcribe_opts)
 
-        # Use first chunk's language detection
-        if i == 0 and info:
+        # Only use Whisper's auto-detection when no language was forced
+        if i == 0 and info and not language:
             detected_lang = info.language
             lang_prob = info.language_probability
 
@@ -230,34 +239,15 @@ def transcribe_audio(audio_path: str, model_size: str = "tiny",
     # Step 3: Auto-select appropriate model size for the language
     effective_model = _select_model_for_language(model_size, language)
 
-    # Step 4: Transcribe
-    result = _run_transcription(audio_path, chunk_paths, effective_model, language)
+    # Step 4: Transcribe (use converted_path, not the original — it's pre-optimised)
+    result = _run_transcription(converted_path, chunk_paths, effective_model, language)
 
-    # Step 5: Validate transcript quality
+    # Step 5: Validate transcript quality (log-only, no auto-retry with bigger
+    #         model — the retry doubles processing time on CPU and the 'small'
+    #         model with a language hint is accurate enough).
     quality = _validate_transcript_quality(result["text"], language or result["language"])
     if not quality["is_valid"]:
-        print(f"[Transcriber] ⚠️ Quality check FAILED: {quality['reason']}")
-
-        # Try upgrading model if we haven't already used 'medium'
-        model_ranking = ["tiny", "base", "small", "medium"]
-        current_idx = model_ranking.index(effective_model) if effective_model in model_ranking else -1
-
-        if current_idx < len(model_ranking) - 1:
-            retry_model = model_ranking[current_idx + 1]
-            detected = result["language"]
-            retry_lang = language or (detected if detected != "en" else None)
-            print(f"[Transcriber] Retrying with '{retry_model}' model" +
-                  (f" (language={retry_lang})" if retry_lang else "") + "...")
-            result = _run_transcription(audio_path, chunk_paths, retry_model, retry_lang)
-
-            # Validate again
-            quality2 = _validate_transcript_quality(result["text"], retry_lang or result["language"])
-            if not quality2["is_valid"]:
-                print(f"[Transcriber] ⚠️ Quality still poor after retry: {quality2['reason']}")
-                result["quality_warning"] = quality2["reason"]
-            else:
-                print(f"[Transcriber] ✅ Retry with '{retry_model}' produced valid transcript!")
-        else:
-            result["quality_warning"] = quality["reason"]
+        print(f"[Transcriber] ⚠️ Quality check note: {quality['reason']}")
+        result["quality_warning"] = quality["reason"]
 
     return result
